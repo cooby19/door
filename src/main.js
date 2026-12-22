@@ -13,9 +13,9 @@ import { Sound } from './audio.js';
 const $ = (s) => document.querySelector(s), args = new URLSearchParams(location.search);
 const mobile = matchMedia('(pointer: coarse)').matches;
 const Q = {
-  ultra: { dpr: 2, min: 0.75, shadow: 4096, reflect: 1, reflectMSAA: true, portal: 1, rings: 28, cloudW: 4096, cloudTiles: 160, cloudSteps: 190, cloudRefresh: true, ao: true, aoScale: 1, aoSamples: 16, godrays: true, godraySteps: 48, paint: 0.6, paintR: 2, dof: true, smaa: true, grass: 170000, flowers: 1500, motes: 420 },
-  high: { dpr: 1.5, min: 0.6, shadow: 3072, reflect: 0.6, portal: 0.8, rings: 20, cloudW: 3072, cloudTiles: 144, cloudSteps: 150, cloudRefresh: true, ao: true, aoScale: 0.5, aoSamples: 10, godrays: true, godraySteps: 24, paint: 0.5, paintR: 2, dof: true, smaa: true, bloomHalf: true, grass: 95000, flowers: 1000, motes: 280 },
-  smooth: { dpr: 1, min: 0.6, shadow: 1536, reflect: 0.4, portal: 0.55, rings: 10, cloudW: 2048, cloudTiles: 96, cloudSteps: 96, cloudRefresh: false, ao: false, godrays: false, paint: 0, dof: false, smaa: false, bloomHalf: true, grass: 26000, flowers: 420, motes: 120 },
+  ultra: { dpr: 2, min: 0.75, shadow: 4096, reflect: 1, reflectMSAA: true, portal: 1, rings: 28, cloudW: 5120, cloudTiles: 160, cloudSteps: 220, cloudPeriod: 4, ao: true, aoScale: 1, aoSamples: 16, godrays: true, godraySteps: 48, paint: 0.6, paintR: 2, dof: true, smaa: true, grass: 170000, flowers: 1500, motes: 420 },
+  high: { dpr: 1.5, min: 0.6, shadow: 3072, reflect: 0.6, portal: 0.8, rings: 20, cloudW: 4096, cloudTiles: 144, cloudSteps: 180, cloudPeriod: 4, ao: true, aoScale: 0.5, aoSamples: 10, godrays: true, godraySteps: 24, paint: 0.5, paintR: 2, dof: true, smaa: true, bloomHalf: true, grass: 95000, flowers: 1000, motes: 280 },
+  smooth: { dpr: 1, min: 0.6, shadow: 1536, reflect: 0.4, portal: 0.55, rings: 10, cloudW: 2048, cloudTiles: 96, cloudSteps: 130, cloudPeriod: 6, ao: false, godrays: false, paint: 0, dof: false, smaa: false, bloomHalf: true, grass: 26000, flowers: 420, motes: 120 },
 };
 let level = args.get('q') || localStorage.getItem('glasshouse-q') || (mobile ? 'smooth' : 'high'); if (!Q[level]) level = 'high';
 const q = Q[level]; if (mobile && level === 'smooth') q.dpr = 1.5;
@@ -73,12 +73,12 @@ async function boot() {
     flash = Math.max(0, flash - dt * 1.1); post.flash.value = flash * flash; sun.shadow.autoUpdate = false; if (open !== lastOpen && (++shadowTick % 3 === 0 || open >= 1 || lastOpen < 0)) { sun.shadow.needsUpdate = true; lastOpen = open; }
     $('#hint').classList.toggle('on', ctl.enabled && !target && near()); 
   }
-  let doorT = 0, shadowTick = 0, pending = 0, ceiling = 1, best = 1e3, before = 0, lastOpen = -1; const m = new THREE.Vector3();
+  let doorT = 0, shadowTick = 0, pending = 0, ceiling = 1, best = 1e3, before = 0, lastOpen = -1, dayVisible = true; const m = new THREE.Vector3();
   const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), doorBox = new THREE.Box3(new THREE.Vector3(-HW, 0, -0.15), new THREE.Vector3(HW, 2.8, 0.15));
   const doorSeen = () => Math.hypot(pos.x, pos.z) < 0.9 || frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem).intersectsBox(doorBox);
   function draw(force) {
     camera.updateMatrixWorld(); const side = camera.position.z >= 0 ? 1 : -1; doorA.setSide(side); doorB.setSide(side); const main = inB ? B : A, other = inB ? A : B; A.clip.value = inB ? side : 0; B.clip.value = inB ? 0 : side;
-    const see = force || (open > 0.002 && m.set(0, 1.4, 0).project(camera) && doorSeen());
+    const see = force || (open > 0.002 && m.set(0, 1.4, 0).project(camera) && doorSeen()); dayVisible = !inB || !!see;
     if (!inB || see) { doorA.portal.visible = open > 0.002 || !!force; water.renderReflection(camera); }
     if (see) { const d = main === A ? doorB : doorA; d.portal.visible = false; renderer.setRenderTarget(prt); renderer.render(other.scene, camera); renderer.setRenderTarget(null); }
     (main === A ? doorA : doorB).portal.visible = open > 0.002 || !!force; post.render(isB() ? 'B' : 'A');
@@ -88,12 +88,12 @@ async function boot() {
 
   const stat = { ms: 16, fps: 60, frames: 0 }; let last = performance.now(), acc = 0, cnt = 0, hold = 0, manual = false;
   renderer.setAnimationLoop(() => {
-    const now = performance.now(), raw = now - last; last = now; if (manual) return; if (pending) { scale = pending; pending = 0; resize(); } const dt = Math.min(0.05, raw / 1000); step(Math.max(dt, 0.0001)); if (!inB && !(target && open < 1)) sky.update(dt); draw(); stat.frames++;
+    const now = performance.now(), raw = now - last; last = now; if (manual) return; if (pending) { scale = pending; pending = 0; resize(); } const dt = Math.min(0.05, raw / 1000); step(Math.max(dt, 0.0001)); if (dayVisible) sky.update(dt); draw(); stat.frames++;
     if (raw < 250) { acc += raw; cnt++; if (raw > 4) best = Math.min(best * 1.0005, raw); } if (acc > 1000) { stat.fps = (cnt * 1000) / acc; acc = cnt = 0; $('#fps').textContent = Math.round(stat.fps); hold--; if (!args.has('fixed') && hold < 0) { const hz = Math.min(60, 1000 / best); if (before && stat.fps < before * 1.04 && stat.fps < 52) { pending = Math.min(1, scale + 0.1); hold = 60; before = 0; } else if (stat.fps < hz * 0.87 && scale > q.min) { before = stat.fps; ceiling = Math.max(q.min, scale - 0.05); pending = Math.max(q.min, scale - 0.1); hold = 2; } else if (stat.fps > hz * 0.97 && scale < ceiling - 0.01) { pending = Math.min(ceiling, scale + 0.05); hold = 6; } } }
   });
   $('#load').classList.add('done'); $('#start').disabled = false;
   const go = (e) => { if (e?.pointerType === 'mouse') ctl.touch = false; else if (e?.pointerType === 'touch') ctl.touch = true; $('#intro').classList.add('gone'); $('#hud').classList.add('on'); ctl.enabled = true; snd.start(); if (!ctl.touch) renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); document.body.classList.toggle('touch', ctl.touch); }; $('#start').onclick = go;
   $('#mute').onclick = () => ($('#mute').textContent = snd.mute() ? '聲音：開' : '聲音：關');
-  if (args.has('debug')) window.__dbg = { THREE, A, B, sun, pos, ctl, stat, renderer, camera, water, uTime, go, use, get inB() { return inB; }, get open() { return open; }, get scale() { return scale; }, step, draw, freeze(v) { manual = v; }, face: (y, p = 0) => ctl.face(y, p), put(x, z) { pos.x = x; pos.z = z; } };
+  if (args.has('debug')) window.__dbg = { THREE, sky, A, B, sun, pos, ctl, stat, renderer, camera, water, uTime, go, use, get inB() { return inB; }, get open() { return open; }, get scale() { return scale; }, step, draw, freeze(v) { manual = v; }, face: (y, p = 0) => ctl.face(y, p), put(x, z) { pos.x = x; pos.z = z; } };
 }
 boot().catch((e) => { console.error(e); $('#err').textContent = '無法啟動 3D 場景：' + e.message; $('#err').classList.add('on'); });
