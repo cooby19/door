@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><link rel="icon" href="data:,"><title>沉沒的溫室</title>
+<style>
+*{box-sizing:border-box;margin:0}html,body{height:100%;overflow:hidden;background:#123a5c;color:#fdf6e6;font:15px/1.7 "PingFang TC","Noto Sans TC",system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+#view,#view canvas{position:fixed;inset:0;display:block;outline:0}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}button:focus-visible{outline:2px solid #ffd58c;outline-offset:3px}
+#intro{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:clamp(20px,5vw,56px);background:linear-gradient(0deg,rgba(9,32,60,.72),rgba(9,32,60,0) 58%);transition:opacity 1.4s}
+#intro.gone{opacity:0;pointer-events:none}#start{align-self:flex-start;padding:12px 30px;background:#fdf6e6;color:#1d3466;border-radius:3px;font-size:17px;transition:opacity .5s}#start:disabled{opacity:.25;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:20px;align-items:center;font-size:14px}.row button{padding:6px 2px;border-bottom:2px solid transparent;opacity:.8}.row .sel{border-color:#ffd58c;opacity:1}
+#load{height:2px;width:min(320px,70vw);background:#ffffff33;margin-bottom:22px;transition:opacity .6s}#load.done{opacity:0}#bar{height:100%;width:0;background:#ffd58c;transition:width .25s}
+.keys{margin-top:8px;font-size:14px;opacity:.9}.keys .t{display:none}@media(pointer:coarse){.keys .d{display:none}.keys .t{display:inline}.k{display:none}}
+#hud{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity 1s}#hud.on{opacity:1}#dot{position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:#fffc}
+#hint{position:absolute;left:50%;top:62%;transform:translateX(-50%);opacity:0;transition:opacity .4s;pointer-events:none}#hint.on{opacity:1}#hint.on #use{pointer-events:auto}#use{padding:10px 24px;background:#14294fcc;border-radius:3px;white-space:nowrap}
+#info{position:absolute;right:16px;top:12px;font-size:12px;opacity:.75;text-shadow:0 1px 3px #0008}#mute{pointer-events:auto;padding:6px}
+#stick{position:absolute;width:112px;height:112px;margin:-56px;border:2px solid #fff6;border-radius:50%;opacity:0}#stick.on{opacity:1}#stick i{position:absolute;left:32px;top:32px;width:44px;height:44px;border-radius:50%;background:#fff9}
+#err{position:fixed;inset:auto 0 0;padding:16px;background:#7b2430;display:none}#err.on{display:block}
+</style></head><body><div id="view"></div>
+<div id="hud"><div id="dot"></div><div id="hint"><button id="use">推開這扇門<span class="k">（E）</span></button></div><div id="info"><span id="backend"></span>　<span id="fps">–</span> fps <button id="mute">聲音：開</button></div><div id="stick"><i></i></div></div>
+<div id="intro"><div id="load"><div id="bar"></div></div><button id="start" disabled>走進水裡</button><div class="row"><span>畫質</span><button data-q="ultra">極致</button><button data-q="high">高</button><button data-q="smooth">流暢</button></div><p class="keys"><span class="d">WASD 移動，滑鼠環顧，Shift 加快，E 開門</span><span class="t">左側拖曳移動，右側拖曳環顧，靠近門後點一下開門</span></p></div>
+<div id="err"></div><script type="module" src="/src/main.js"></script></body></html>
