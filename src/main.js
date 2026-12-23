@@ -6,16 +6,19 @@ import { Water } from './water.js';
 import { Door, HW, SILL } from './door.js';
 import { buildRuins } from './ruins.js';
 import { buildMeadow, ground } from './meadow.js';
+import { Buffers } from './buffers.js';
 import { Post } from './post.js';
+import { fitShadow } from './shadow.js';
+import { AutoScale } from './autoscale.js';
 import { Controls } from './controls.js';
 import { Sound } from './audio.js';
 
 const $ = (s) => document.querySelector(s), args = new URLSearchParams(location.search);
 const mobile = matchMedia('(pointer: coarse)').matches;
 const Q = {
-  ultra: { dpr: 2, min: 0.75, shadow: 4096, reflect: 1, reflectMSAA: true, portal: 1, rings: 28, cloudW: 5120, cloudTiles: 160, cloudSteps: 220, cloudPeriod: 4, ao: true, aoScale: 1, aoSamples: 16, godrays: true, godraySteps: 48, paint: 0.6, paintR: 2, dof: true, smaa: true, grass: 170000, flowers: 1500, motes: 420 },
-  high: { dpr: 1.5, min: 0.6, shadow: 3072, reflect: 0.6, portal: 0.8, rings: 20, cloudW: 4096, cloudTiles: 144, cloudSteps: 180, cloudPeriod: 4, ao: true, aoScale: 0.5, aoSamples: 10, godrays: true, godraySteps: 24, paint: 0.5, paintR: 2, dof: true, smaa: true, bloomHalf: true, grass: 95000, flowers: 1000, motes: 280 },
-  smooth: { dpr: 1, min: 0.6, shadow: 1536, reflect: 0.4, portal: 0.55, rings: 10, cloudW: 2048, cloudTiles: 96, cloudSteps: 130, cloudPeriod: 6, ao: false, godrays: false, paint: 0, dof: false, smaa: false, bloomHalf: true, grass: 26000, flowers: 420, motes: 120 },
+  ultra: { dpr: 2, min: 0.75, shadow: 46, reflect: 1, rings: 28, cloudW: 5120, cloudTiles: 160, cloudSteps: 220, cloudPeriod: 4, aoTurns: 2, aoSteps: 4, beamSteps: 12, paint: 0.6, paintR: 2, dof: true, smaa: true, grass: 170000, flowers: 1500, motes: 420 },
+  high: { dpr: 1.5, min: 0.6, shadow: 35, reflect: 0.6, rings: 20, cloudW: 4096, cloudTiles: 144, cloudSteps: 180, cloudPeriod: 4, aoTurns: 2, aoSteps: 4, beamSteps: 12, paint: 0.5, paintR: 2, dof: true, smaa: true, bloomHalf: true, grass: 95000, flowers: 1000, motes: 280 },
+  smooth: { dpr: 1, min: 0.6, shadow: 18, reflect: 0.4, rings: 10, cloudW: 2048, cloudTiles: 96, cloudSteps: 130, cloudPeriod: 6, paint: 0, dof: false, smaa: false, bloomHalf: true, grass: 26000, flowers: 420, motes: 120 },
 };
 let level = args.get('q') || localStorage.getItem('glasshouse-q') || (mobile ? 'smooth' : 'high'); if (!Q[level]) level = 'high';
 const q = Q[level]; if (mobile && level === 'smooth') q.dpr = 1.5;
@@ -23,26 +26,27 @@ const ui = { stick(x, y, dx, dy, on) { const e = $('#stick'); e.classList.toggle
 document.querySelectorAll('[data-q]').forEach((b) => { b.classList.toggle('sel', b.dataset.q === level); b.onclick = () => { if (b.dataset.q === level) return; localStorage.setItem('glasshouse-q', b.dataset.q); const u = new URL(location); u.searchParams.delete('q'); location.replace(u); }; });
 
 async function boot() {
-  const renderer = new THREE.WebGPURenderer({ antialias: false, forceWebGL: args.has('webgl'), powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGPURenderer({ antialias: false, depth: false, forceWebGL: args.has('webgl'), powerPreference: 'high-performance' });
   await renderer.init(); const gpu = !!renderer.backend.isWebGPUBackend; $('#backend').textContent = gpu ? 'WebGPU' : 'WebGL 2';
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; $('#view').append(renderer.domElement);
   const camera = new THREE.PerspectiveCamera(52, 1, 0.04, 1400), A = new World(), B = new World(), uOpen = uniform(0);
-  const prt = new THREE.RenderTarget(4, 4, { type: THREE.HalfFloatType, samples: level === 'smooth' ? 0 : 4 });
+  const buf = new Buffers(renderer, q);
   const bar = (v) => ($('#bar').style.width = v * 100 + '%'), breathe = () => new Promise((r) => setTimeout(r)); bar(0.05); await breathe();
 
   A.scene.fogNode = fog(C('#a9d3df'), rangeFogFactor(30, 330)); B.scene.fogNode = fog(C('#7a72b8').mul(0.6), rangeFogFactor(40, 420));
-  const sun = new THREE.DirectionalLight('#ffe0ae', 5.6); sun.position.copy(SUN).multiplyScalar(95); sun.target.position.set(1, 0, -14); sun.position.add(sun.target.position); sun.castShadow = true; sun.shadow.mapSize.set(q.shadow, q.shadow);
-  Object.assign(sun.shadow.camera, { left: -44, right: 44, top: 36, bottom: -36, near: 5, far: 190 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05; sun.shadow.radius = 3; A.scene.add(sun, sun.target, new THREE.HemisphereLight('#8fc0ff', '#7f9c96', 2.0));
+  const sun = new THREE.DirectionalLight('#ffe0ae', 5.6); sun.position.copy(SUN).multiplyScalar(95); sun.target.position.set(1, 0, -14); sun.position.add(sun.target.position); sun.castShadow = true;
+  Object.assign(sun.shadow.camera, { near: 5, far: 190 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05; sun.shadow.radius = 3; A.scene.add(sun, sun.target, new THREE.HemisphereLight('#8fc0ff', '#7f9c96', 2.0));
   const lampA = new THREE.PointLight('#ffce8c', 0, 14, 1.6); lampA.position.set(0, 1.5, 0.7); A.scene.add(lampA); const lampB = new THREE.PointLight('#cfeaff', 0, 14, 1.6); lampB.position.set(0, 1.6, -0.9); B.scene.add(lampB);
 
   const sky = new DaySky(renderer, A, q); const ruins = buildRuins(A, q); bar(0.2); await breathe();
-  const water = new Water(renderer, A, q); const doorA = new Door(A, { uOpen, portalTex: prt.texture }), doorB = new Door(B, { night: true, uOpen, portalTex: prt.texture }); bar(0.3); await breathe();
-  buildMeadow(B, q); bar(0.38); await breathe(); await sky.bakeAll((k) => bar(0.38 + k * 0.37));
+  const water = new Water(renderer, A, buf, q); const doorA = new Door(A, { uOpen, view: buf.door }), doorB = new Door(B, { night: true, uOpen, view: buf.door }); bar(0.3); await breathe();
+  const { light: moon } = buildMeadow(B, q), swing = [1, 0.75, 0.5, 0.25, 0].map((k) => () => { doorA.setOpen(k); doorB.setOpen(k); });
+  fitShadow(sun, A.scene, q.shadow, swing); fitShadow(moon, B.scene, 113, swing); bar(0.38); await breathe(); await sky.bakeAll((k) => bar(0.38 + k * 0.37));
 
-  const post = new Post(renderer, A.scene, B.scene, camera, sun, q), ctl = new Controls(renderer.domElement, ui), snd = new Sound();
+  const post = new Post(renderer, buf, camera, sun, q), ctl = new Controls(renderer.domElement, ui), snd = new Sound();
   const pos = new THREE.Vector3(-1.9, 1.5, 12.2); let inB = false, open = 0, opening = false, target = 0, phase = 0, flash = 0, bob = 0, eye = 1.5, vel = new THREE.Vector2(), scale = 1;
   camera.rotation.order = 'YXZ'; ctl.face(-0.2, 0.1);
-  const resize = () => { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio, q.dpr) * scale); renderer.setSize(w, h); camera.aspect = w / h; camera.fov = w < h ? 68 : 52; camera.updateProjectionMatrix(); const d = renderer.getDrawingBufferSize(new THREE.Vector2()); water.resize(d.x, d.y); prt.setSize(Math.max(2, (d.x * q.portal) | 0), Math.max(2, (d.y * q.portal) | 0)); };
+  const resize = () => { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio, q.dpr) * scale); renderer.setSize(w, h); camera.aspect = w / h; camera.fov = w < h ? 68 : 52; camera.updateProjectionMatrix(); const d = renderer.getDrawingBufferSize(new THREE.Vector2()); buf.resize(d.x, d.y); };
   addEventListener('resize', resize); resize();
 
   const floorY = (x, z) => { const d = Math.max(Math.abs(x), Math.abs(z), (Math.abs(x) + Math.abs(z)) * 0.7071), s = (outer, inner) => 1 - THREE.MathUtils.smoothstep(d, inner, outer); if (inB) return Math.max(ground(x, z), 0.1 + 0.04 * s(1.4, 1.2)); return -0.2 + 0.26 * s(1.95, 1.7) + 0.08 * s(1.42, 1.26); };
@@ -58,7 +62,6 @@ async function boot() {
   const near = () => Math.hypot(pos.x, pos.z) < 3.3 && Math.cos(ctl.yaw - Math.atan2(pos.x, pos.z)) > 0.55;
   const use = () => { if (open > 0.02 || target) return; if (!near()) return; target = 1; opening = true; snd.door(); snd.glow(0.8); $('#hint').classList.remove('on'); };
   ctl.onUse = use; $('#use').onclick = use;
-  const isB = () => inB;
   function step(dt) {
     uTime.value += dt; const i = ctl.read(dt), sp = i.run ? 4.4 : inB ? 2.5 : 2.15, a = 1 - Math.exp(-dt * 8); vel.x += (i.x * sp - vel.x) * a; vel.y += (i.z * sp - vel.y) * a;
     if (target && open < 0.55 && pos.z > 0 && Math.hypot(pos.x, pos.z) < 1.9) vel.y += dt * 9; // step back from the swinging leaf
@@ -73,27 +76,35 @@ async function boot() {
     flash = Math.max(0, flash - dt * 1.1); post.flash.value = flash * flash; sun.shadow.autoUpdate = false; if (open !== lastOpen && (++shadowTick % 3 === 0 || open >= 1 || lastOpen < 0)) { sun.shadow.needsUpdate = true; lastOpen = open; }
     $('#hint').classList.toggle('on', ctl.enabled && !target && near()); 
   }
-  let doorT = 0, shadowTick = 0, pending = 0, ceiling = 1, best = 1e3, before = 0, lastOpen = -1, dayVisible = true; const m = new THREE.Vector3();
+  let doorT = 0, shadowTick = 0, lastOpen = -1, dayVisible = true; const m = new THREE.Vector3();
   const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), doorBox = new THREE.Box3(new THREE.Vector3(-HW, 0, -0.15), new THREE.Vector3(HW, 2.8, 0.15));
   const doorSeen = () => Math.hypot(pos.x, pos.z) < 0.9 || frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem).intersectsBox(doorBox);
+  // where the doorway is on screen, or null when it may fill it
+  const corner = new THREE.Vector4(), doorway = () => {
+    pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); const r = [1, 1, 0, 0];
+    for (const x of [-HW, HW]) for (const y of [0, 2.8]) for (const z of [-0.11, 0.11]) { corner.set(x, y, z, 1).applyMatrix4(pv); if (corner.w < 0.06) return null; const u = 0.5 + corner.x / corner.w / 2, v = 0.5 - corner.y / corner.w / 2; r[0] = Math.min(r[0], u); r[1] = Math.min(r[1], v); r[2] = Math.max(r[2], u); r[3] = Math.max(r[3], v); }
+    const c = r.map((k) => THREE.MathUtils.clamp(k, 0, 1)); return c[2] > c[0] && c[3] > c[1] ? c : null;
+  };
   function draw(force) {
-    camera.updateMatrixWorld(); const side = camera.position.z >= 0 ? 1 : -1; doorA.setSide(side); doorB.setSide(side); const main = inB ? B : A, other = inB ? A : B; A.clip.value = inB ? side : 0; B.clip.value = inB ? 0 : side;
-    const see = force || (open > 0.002 && m.set(0, 1.4, 0).project(camera) && doorSeen()); dayVisible = !inB || !!see;
-    if (!inB || see) { doorA.portal.visible = open > 0.002 || !!force; water.renderReflection(camera); }
-    if (see) { const d = main === A ? doorB : doorA; d.portal.visible = false; renderer.setRenderTarget(prt); renderer.render(other.scene, camera); renderer.setRenderTarget(null); }
-    (main === A ? doorA : doorB).portal.visible = open > 0.002 || !!force; post.render(isB() ? 'B' : 'A');
+    camera.updateMatrixWorld(); water.settle(); const side = camera.position.z >= 0 ? 1 : -1; doorA.setSide(side); doorB.setSide(side); const main = inB ? B : A, other = inB ? A : B; A.clip.value = inB ? side : 0; B.clip.value = inB ? 0 : side;
+    const see = force || (open > 0.002 && m.set(0, 1.4, 0).project(camera) && doorSeen()); dayVisible = !inB || !!see; const part = see ? doorway() : null;
+    if (!inB || see) { doorA.portal.visible = open > 0.002 || !!force; water.renderReflection(camera, inB ? part : null); }
+    const view = (w) => { renderer.setRenderTarget(buf.scene); renderer.render(w.scene, camera); renderer.setRenderTarget(null); };
+    if (see) { const d = main === A ? doorB : doorA; d.portal.visible = false; buf.limit(part); view(other); post.keepDoorView(); buf.limit(null); }
+    (main === A ? doorA : doorB).portal.visible = open > 0.002 || !!force; view(main); post.render(!inB);
   }
   // compile every path once so that nothing hitches when the door opens
   step(0.001); bar(0.8); await breathe(); draw(true); bar(0.88); await breathe(); post.bokeh.value = 1; draw(true); post.bokeh.value = 0; await breathe(); inB = true; draw(true); inB = false; sun.shadow.needsUpdate = true; draw(true); bar(1);
 
-  const stat = { ms: 16, fps: 60, frames: 0 }; let last = performance.now(), acc = 0, cnt = 0, hold = 0, manual = false;
+  const stat = { ms: 16, fps: 60, frames: 0 }; const auto = new AutoScale(renderer, q.min); let last = performance.now(), manual = false, shown = 0;
   renderer.setAnimationLoop(() => {
-    const now = performance.now(), raw = now - last; last = now; if (manual) return; if (pending) { scale = pending; pending = 0; resize(); } const dt = Math.min(0.05, raw / 1000); step(Math.max(dt, 0.0001)); if (dayVisible) sky.update(dt); draw(); stat.frames++;
-    if (raw < 250) { acc += raw; cnt++; if (raw > 4) best = Math.min(best * 1.0005, raw); } if (acc > 1000) { stat.fps = (cnt * 1000) / acc; acc = cnt = 0; $('#fps').textContent = Math.round(stat.fps); hold--; if (!args.has('fixed') && hold < 0) { const hz = Math.min(60, 1000 / best); if (before && stat.fps < before * 1.04 && stat.fps < 52) { pending = Math.min(1, scale + 0.1); hold = 60; before = 0; } else if (stat.fps < hz * 0.87 && scale > q.min) { before = stat.fps; ceiling = Math.max(q.min, scale - 0.05); pending = Math.max(q.min, scale - 0.1); hold = 2; } else if (stat.fps > hz * 0.97 && scale < ceiling - 0.01) { pending = Math.min(ceiling, scale + 0.05); hold = 6; } } }
+    const now = performance.now(), raw = now - last; last = now; if (manual) return;
+    const to = auto.frame(raw); if (to && !args.has('fixed')) { scale = to; resize(); } stat.fps = auto.fps; if ((shown += raw) > 1000) { shown = 0; $('#fps').textContent = Math.round(stat.fps); }
+    const dt = Math.min(0.05, raw / 1000); step(Math.max(dt, 0.0001)); auto.begin(); if (dayVisible) sky.update(dt); draw(); auto.end(); stat.frames++;
   });
   $('#load').classList.add('done'); $('#start').disabled = false;
   const go = (e) => { if (e?.pointerType === 'mouse') ctl.touch = false; else if (e?.pointerType === 'touch') ctl.touch = true; $('#intro').classList.add('gone'); $('#hud').classList.add('on'); ctl.enabled = true; snd.start(); if (!ctl.touch) renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); document.body.classList.toggle('touch', ctl.touch); }; $('#start').onclick = go;
   $('#mute').onclick = () => ($('#mute').textContent = snd.mute() ? '聲音：開' : '聲音：關');
-  if (args.has('debug')) window.__dbg = { THREE, sky, A, B, sun, pos, ctl, stat, renderer, camera, water, uTime, go, use, get inB() { return inB; }, get open() { return open; }, get scale() { return scale; }, step, draw, freeze(v) { manual = v; }, face: (y, p = 0) => ctl.face(y, p), put(x, z) { pos.x = x; pos.z = z; } };
+  if (args.has('debug')) window.__dbg = { THREE, sky, A, B, sun, pos, ctl, stat, renderer, camera, water, post, buf, auto, uTime, go, use, setScale(k) { scale = k; resize(); }, get inB() { return inB; }, get open() { return open; }, get scale() { return scale; }, step, draw, freeze(v) { manual = v; }, face: (y, p = 0) => ctl.face(y, p), put(x, z) { pos.x = x; pos.z = z; } };
 }
 boot().catch((e) => { console.error(e); $('#err').textContent = '無法啟動 3D 場景：' + e.message; $('#err').classList.add('on'); });

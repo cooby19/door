@@ -1,6 +1,6 @@
 // The indigo door: round-arched leaf, sunburst relief around an amber porthole, limestone jamb on an octagonal plinth.
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, positionLocal, positionWorld, float, vec3, vec2, mix, smoothstep, floor, fract, abs, min, max, hash, uniform, sin, atan, length, screenUV, texture, cameraPosition, select, normalWorld } from 'three/tsl';
+import { Fn, attribute, positionLocal, positionWorld, float, vec3, vec2, mix, smoothstep, floor, fract, abs, min, max, hash, uniform, sin, atan, length, cameraPosition, select, normalWorld } from 'three/tsl';
 import { Batch, Plants, archShape, archHole, archBand, extrude, TRS } from './geo.js';
 import { C, n3, patch, bump, stoneMaterial, foliageMaterial, uTime } from './style.js';
 
@@ -46,7 +46,7 @@ function brassMaterial(world) {
 }
 
 export class Door {
-  constructor(world, { night = false, uOpen, portalTex }) {
+  constructor(world, { night = false, uOpen, view }) {
     this.root = new THREE.Group(); world.scene.add(this.root); this.world = world;
     const stone = stoneMaterial(world), paint = paintMaterial(world, night), brass = brassMaterial(world);
     // --- plinth and jamb
@@ -101,7 +101,7 @@ export class Door {
     this.away = uniform(0);
     pm.colorNode = Fn(() => {
       const p = positionWorld, mirror = cameraPosition.y.lessThan(-0.02);
-      const raw = texture(portalTex, screenUV).rgb, seen = night ? raw.div(raw.mul(0.38).add(1)).mul(1.08) : raw;
+      const raw = view.toVar(), seen = night ? raw.div(raw.mul(0.38).add(1)).mul(1.08) : raw;
       const y = p.y.div(2.7), stars = smoothstep(0.985, 1, hash(floor(p.x.mul(55)).add(floor(p.y.mul(55)).mul(311)).add(20000)));
       const fakeN = mix(C('#ffdca8').mul(1.3), mix(C('#6a6fd8'), C('#1b2566'), y), smoothstep(0.1, 0.55, y)).add(stars.mul(1.5));
       const fakeD = mix(C('#9fd0dc'), C('#3b8bd6'), y), fake = night ? fakeD : fakeN;

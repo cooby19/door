@@ -4,12 +4,11 @@ import { n3, C, uTime, patch } from './style.js';
 
 const MAXR = 28;
 export class Water {
-  constructor(renderer, world, q) {
-    this.r = renderer; this.world = world; this.scale = q.reflect;
-    this.rt = new THREE.RenderTarget(4, 4, { type: THREE.HalfFloatType, samples: q.reflectMSAA ? 4 : 0 });
+  constructor(renderer, world, buf, q) {
+    this.r = renderer; this.world = world; this.rt = buf.reflect;
     this.cam = new THREE.PerspectiveCamera();
-    this.rings = Array.from({ length: MAXR }, () => new THREE.Vector4(0, 0, -100, 0)); this.i = 0;
-    this.open = uniform(0); this.count = q.rings; this.hide = [];
+    this.rings = Array.from({ length: MAXR }, () => new THREE.Vector4(0, 0, -100, 0)); this.live = uniform(0, 'int'); // newest first
+    this.open = uniform(0); this.top = uniform(0); this.count = q.rings; this.hide = [];
     const arr = uniformArray(this.rings, 'vec4');
     // surface slope: calm breathing + expanding rings
     const slope = Fn(() => {
@@ -17,7 +16,7 @@ export class Water {
       const s = vec2(0).toVar();
       const a = n3(vec3(p.mul(0.16), uTime.mul(0.018))), b = n3(vec3(p.mul(0.047).add(3.1), uTime.mul(0.011)));
       s.addAssign(a.rb.sub(0.5).mul(0.018).add(b.br.sub(0.5).mul(0.014)).mul(exp(d.mul(-0.02))));
-      Loop({ start: 0, end: this.count, type: 'int', condition: '<' }, ({ i }) => {
+      Loop({ start: 0, end: this.live, type: 'int', condition: '<' }, ({ i }) => {
         const r = arr.element(i), age = uTime.sub(r.z), v = p.sub(r.xy), l = max(length(v), 0.02), front = age.mul(2.7);
         const x = l.sub(front), env = exp(x.mul(x).mul(-4)).mul(exp(age.mul(-0.6))).mul(step(0, age)).mul(r.w);
         s.addAssign(v.div(l).mul(sin(x.mul(13)).mul(env)).div(l.mul(0.35).add(0.6)));
@@ -43,7 +42,7 @@ export class Water {
     })();
     m.colorNode = floorCol.mul(F.oneMinus());
     const suv = vec2(screenUV.x.oneMinus(), screenUV.y);
-    const refl = texture(this.rt.texture, suv.add(vec2(slope.x.negate(), slope.y).mul(0.34)).clamp(0.002, 0.998)).rgb;
+    const refl = texture(this.rt.texture, suv.add(vec2(slope.x.negate(), slope.y).mul(0.34)).clamp(vec2(0.002, max(this.top, 0.002)), 0.998)).rgb;
     // light spilling out of the doorway onto the water (fan through the opening)
     const spill = Fn(() => {
       const p = positionWorld, z = p.z, s = float(3.2).div(z.add(3.2)), x0 = p.x.mul(s), soft = z.mul(0.05).add(0.05);
@@ -60,13 +59,19 @@ export class Water {
     const g = new THREE.PlaneGeometry(1400, 1400); g.rotateX(-Math.PI / 2);
     this.mesh = new THREE.Mesh(g, m); this.mesh.receiveShadow = true; world.scene.add(this.mesh);
   }
-  ring(x, z, amp = 0.16) { const v = this.rings[this.i]; this.i = (this.i + 1) % this.count; v.set(x, z, uTime.value, amp); }
-  resize(w, h) { this.rt.setSize(Math.max(2, (w * this.scale) | 0), Math.max(2, (h * this.scale) | 0)); }
-  renderReflection(camera) {
+  ring(x, z, amp = 0.16) { const v = this.rings.pop(); v.set(x, z, uTime.value, amp); this.rings.unshift(v); }
+  // rings fade within ten seconds; only those still visible are worked out per pixel
+  settle() { let n = 0; while (n < this.count && uTime.value - this.rings[n].z < 10) n++; this.live.value = n; }
+  renderReflection(camera, part) { // part: the only piece of the screen that will be looked at
     const c = this.cam; camera.updateMatrixWorld();
-    const f = new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorld), u = new THREE.Vector3(0, 1, 0).transformDirection(camera.matrixWorld);
+    const f = new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorld), u = new THREE.Vector3(0, 1, 0).transformDirection(camera.matrixWorld), tilt = Math.asin(THREE.MathUtils.clamp(f.y, -1, 1));
     c.position.copy(camera.position); c.position.y *= -1; f.y *= -1; u.y *= -1; c.up.copy(u);
     c.lookAt(f.add(c.position)); c.near = camera.near; c.far = camera.far; c.updateMatrixWorld(); c.projectionMatrix.copy(camera.projectionMatrix); c.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
-    this.mesh.visible = false; this.r.setRenderTarget(this.rt); this.r.render(this.world.scene, c); this.r.setRenderTarget(null); this.mesh.visible = true;
+    // water only shows below the horizon, so only that part of the mirror image is drawn, plus room for ripples
+    const { rt } = this, room = 0.12, [l, t, r, b] = part || [0, 0, 1, 1], px = (v, n, up) => THREE.MathUtils.clamp(up ? Math.ceil(v * n) : Math.floor(v * n), 0, n);
+    const horizon = Math.abs(tilt) > 1.3 ? (tilt > 0 ? 9 : 0) : 0.5 + 0.5 * Math.tan(tilt) * camera.projectionMatrix.elements[5];
+    const x0 = px(1 - r - room, rt.width), x1 = px(1 - l + room, rt.width, true), y0 = px(Math.max(horizon, t) - room, rt.height), y1 = px(b + room, rt.height, true);
+    if (y0 >= y1 || x0 >= x1) return; this.top.value = (y0 + 1) / rt.height; rt.scissorTest = true; rt.scissor.set(x0, y0, x1 - x0, y1 - y0);
+    this.mesh.visible = false; this.r.setRenderTarget(rt); this.r.render(this.world.scene, c); this.r.setRenderTarget(null); this.mesh.visible = true;
   }
 }

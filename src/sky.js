@@ -1,8 +1,9 @@
 // Day sky: volumetric cumulus ray-marched into panoramas that drift with the wind.
-// Three snapshots rotate: two are on screen (cloud time S and S + period) while the next one is baked a thin strip per
-// frame. The dome moves each snapshot's clouds along the wind to the current moment before blending, so the pair lines up.
+// Two snapshots (cloud time S and S + period) cross-fade during the middle of each period. Outside that window only one
+// of them is visible, and the hidden one is re-baked, a thin strip per frame, into the snapshot that is needed next.
+// The dome moves each snapshot's clouds along the wind to the current moment before blending, so the pair lines up.
 import * as THREE from 'three/webgpu';
-import { Fn, Loop, Break, If, float, int, vec2, vec3, vec4, uniform, uv, texture, mix, smoothstep, exp, max, min, sin, cos, dot, normalize, length, positionWorld, cameraPosition, atan, clamp, sqrt, pow, hash, screenCoordinate, struct, outputStruct } from 'three/tsl';
+import { Fn, Loop, Break, If, float, int, vec2, vec3, vec4, uniform, uv, texture, mix, smoothstep, exp, max, min, sin, cos, dot, normalize, length, positionWorld, cameraPosition, atan, clamp, sqrt, pow, hash, log2, exp2, screenCoordinate, struct, outputStruct } from 'three/tsl';
 import { n3, C } from './style.js';
 
 export const SUN = new THREE.Vector3(-0.62, 0.72, 0.5).normalize();
@@ -10,23 +11,27 @@ const R = 60000, H0 = 1000, H1 = 3500, MID = 1800, PI2 = Math.PI * 2; // metres:
 const WIND = new THREE.Vector2(26, 9).setLength(45); // m/s added to the noise lookup, so clouds travel the opposite way
 const LEAN = WIND.clone().setLength(-420); // tops lean downwind by a fixed amount (a height-dependent speed would tear towers apart)
 
+const FADE = [0.3, 0.7], LUM = 3; // part of the period spent cross-fading; brightest storable cloud
+// cloud distance (900 m to 33 km) in 8 bits, logarithmic
+const packDist = (r) => log2(r.div(900)).div(5.2), unpackDist = (v) => exp2(v.mul(5.2)).mul(900);
+
 const pit = (g) => g.oneMinus().mul(g.oneMinus()).mul(1.75); // squared cell distance: round billows, sharp creases
 const shell = (y, h) => { const b = y.mul(R); return sqrt(b.mul(b).add(2 * R * h + h * h)).sub(b); }; // distance along a ray to height h
 
 export class DaySky {
   constructor(renderer, world, q) {
-    this.r = renderer; this.w = q.cloudW; this.h = q.cloudW / 4; this.tiles = q.cloudTiles; this.period = q.cloudPeriod;
+    this.r = renderer; this.w = q.cloudW; this.h = (q.cloudW * 3) / 16; this.tiles = q.cloudTiles; this.period = q.cloudPeriod;
     this.t = uniform(0); this.blend = uniform(0); this.drift = uniform(0);
     this.offA = uniform(new THREE.Vector2()); this.offB = uniform(new THREE.Vector2());
     const mk = () => {
-      const t = new THREE.RenderTarget(this.w, this.h, { count: 2, type: THREE.HalfFloatType, depthBuffer: false, wrapS: THREE.RepeatWrapping, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-      t.textures[1].format = THREE.RedFormat; t.textures[0].name = 'color'; t.textures[1].name = 'dist'; return t;
+      const t = new THREE.RenderTarget(this.w, this.h, { count: 2, depthBuffer: false, wrapS: THREE.RepeatWrapping, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+      t.textures[0].colorSpace = THREE.SRGBColorSpace; t.textures[1].format = THREE.RedFormat; t.textures[0].name = 'Clouds / Color'; t.textures[1].name = 'Clouds / Distance'; return t;
     };
-    this.rt = [mk(), mk(), mk()]; // [shown A, shown B, baking]
+    this.rt = [mk(), mk()]; // [older, newer]
     this.quad = new THREE.QuadMesh(this.bakeMaterial(q.cloudSteps));
     const tex = (t) => { const n = texture(t); n.mergeable = false; return n; }; // otherwise nodes that share a texture at build time stay fused
     this.view = [0, 1].map((i) => ({ color: tex(this.rt[i].textures[0]), dist: tex(this.rt[i].textures[1]) }));
-    this.time = 0; this.phase = 0; this.col = 0;
+    this.time = 0; this.phase = 0; this.col = this.w; // col: columns of the next snapshot already baked
 
     const geo = new THREE.SphereGeometry(900, 48, 32), m = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false });
     const dir = normalize(positionWorld.sub(cameraPosition));
@@ -35,8 +40,8 @@ export class DaySky {
     const warp = (d, off, v) => {
       const seek = (r) => { const P = d.mul(r), x = P.x.add(off.x), z = P.z.add(off.y); return vec3(x, P.y.add(P.x.mul(P.x).add(P.z.mul(P.z)).sub(x.mul(x)).sub(z.mul(z)).div(2 * R)), z); };
       const r0 = shell(d.y, MID).toVar(), q0 = seek(r0).toVar();
-      const r1 = max(r0.add(v.dist.sample(toUV(q0)).level(0).r.sub(length(q0))), 500).toVar();
-      return v.color.sample(toUV(seek(r1))).level(0);
+      const r1 = max(r0.add(unpackDist(v.dist.sample(toUV(q0)).level(0).r).sub(length(q0))), 500).toVar();
+      return v.color.sample(toUV(seek(r1))).level(0).mul(vec4(LUM, LUM, LUM, 1));
     };
     m.colorNode = Fn(() => {
       const y = max(dir.y, 0.0), sun = vec3(SUN.x, SUN.y, SUN.z);
@@ -138,7 +143,9 @@ export class DaySky {
           }).Else(() => { inside.assign(0); last.assign(dt); t.addAssign(dt); If(empty.greaterThan(3), () => { search.assign(1); }); });
         });
       });
-      return S(vec4(col, tr.oneMinus()), sumT.add(tBest.mul(0.02)).div(sumW.add(0.02)));
+      // half a step of noise hides the 8-bit steps; the target encodes to sRGB, so scale it by that curve's slope
+      const c = col.div(LUM).clamp(0, 1).toVar(), n = hash(screenCoordinate.x.add(screenCoordinate.y.mul(4096)).add(77)).sub(0.5).div(255);
+      return S(vec4(c.add(pow(max(c, 0.003), vec3(0.55)).mul(2.2).mul(n)).max(0), tr.oneMinus()), packDist(sumT.add(tBest.mul(0.02)).div(sumW.add(0.02))));
     })();
     m.fragmentNode = outputStruct(res.get('color'), res.get('dist'));
     return m;
@@ -156,16 +163,19 @@ export class DaySky {
   place() { // offsets that carry each shown snapshot to the current moment
     const p = this.phase, D = this.period;
     this.offA.value.copy(WIND).multiplyScalar(p * D); this.offB.value.copy(WIND).multiplyScalar((p - 1) * D);
-    this.blend.value = THREE.MathUtils.smoothstep(p, 0.2, 0.8); this.drift.value = this.time + p * D;
+    this.blend.value = THREE.MathUtils.smoothstep(p, ...FADE); this.drift.value = this.time + p * D;
   }
   update(dt) {
-    // baking follows the same clock as the blend, so the next snapshot is always finished exactly when it is needed
-    this.phase += dt / this.period; const end = Math.min(this.w, Math.ceil(this.w * this.phase));
-    this.bakeStrip(this.rt[2], this.col, end, this.time + this.period * 2); this.col = end;
+    // baking follows the same clock as the blend, so a snapshot is always finished exactly when it starts to show
+    const [f0, f1] = FADE, span = 1 - f1 + f0, upTo = (k) => Math.min(this.w, Math.ceil((this.w * k) / span));
+    const bake = (rt, end, time) => { this.bakeStrip(rt, this.col, end, time); this.col = Math.max(this.col, end); };
+    this.phase += dt / this.period;
     if (this.phase >= 1) {
-      this.phase -= 1; this.time += this.period; this.col = 0; this.rt.push(this.rt.shift());
+      this.phase -= 1; this.time += this.period; this.rt.reverse();
       this.view.forEach((v, i) => { v.color.value = this.rt[i].textures[0]; v.dist.value = this.rt[i].textures[1]; });
     }
+    if (this.phase < f1) { bake(this.rt[1], this.phase >= f0 ? this.w : upTo(this.phase + 1 - f1), this.time + this.period); this.fresh = true; }
+    else { if (this.fresh) { this.col = 0; this.fresh = false; } bake(this.rt[0], upTo(this.phase - f1), this.time + this.period * 2); }
     this.place();
   }
 }

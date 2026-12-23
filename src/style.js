@@ -143,8 +143,11 @@ export function leafAtlas() {
   cell(1, 0, () => { for (let i = 0; i < 34; i++) { const a = r() * 6.28, d = Math.sqrt(r()) * 165, px = 256 + Math.cos(a) * d, py = 256 + Math.sin(a) * d, b = 1.2 + r(); for (let k = -1; k < 2; k++) leaf(px, py, b + k * 0.72, k ? 52 : 74, 25, 118 + i * 2.6); } });
   cell(0, 1, () => { for (let i = 0; i < 46; i++) { const b = 256 + (r() - 0.5) * 120, t = b + (r() - 0.5) * 330, h = 170 + r() * 310, k = 110 + r() * 100; x.fillStyle = `rgb(${k},${k},${k})`; x.beginPath(); x.moveTo(b - 7, 512); x.quadraticCurveTo(b, 512 - h * 0.6, t, 512 - h); x.quadraticCurveTo(b + 10, 512 - h * 0.55, b + 8, 512); x.fill(); } });
   cell(1, 1, () => { for (let j = 0; j < 7; j++) { const a = -1.57 + (j - 3) * 0.36, L = 330 + r() * 110; for (let i = 0; i < 18; i++) { const u = i / 18, d = 40 + u * L, bx = 256 + Math.cos(a) * d * 0.9, by = 505 + Math.sin(a) * d + u * u * 60, l = 62 * (1 - u * 0.75); leaf(bx, by, a + 0.9, l, 10, 125 + j * 12); leaf(bx, by, a - 0.9, l, 10, 135 + j * 12); } } });
-  leafTex = new THREE.CanvasTexture(c); leafTex.colorSpace = THREE.NoColorSpace; leafTex.anisotropy = 4;
-  leafTex.generateMipmaps = true; return leafTex;
+  // the drawing is grey, so two channels are enough: r = tone, g = coverage; rows bottom up
+  const W = S * 2, px = x.getImageData(0, 0, W, W).data, d = new Uint8Array(W * W * 2);
+  for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { const a = ((W - 1 - j) * W + i) * 4, b = (j * W + i) * 2; d[b] = px[a]; d[b + 1] = px[a + 3]; }
+  leafTex = new THREE.DataTexture(d, W, W, THREE.RGFormat, THREE.UnsignedByteType); leafTex.anisotropy = 4; leafTex.magFilter = THREE.LinearFilter; leafTex.minFilter = THREE.LinearMipmapLinearFilter;
+  leafTex.generateMipmaps = true; leafTex.needsUpdate = true; return leafTex;
 }
 
 export function foliageMaterial(world, { night = false } = {}) {
@@ -156,12 +159,12 @@ export function foliageMaterial(world, { night = false } = {}) {
     const c = mix(tint.mul(vec3(0.5, 0.62, 0.72)), tint.mul(vec3(1.12, 1.08, 0.9)), smoothstep(0.42, 0.86, k));
     return night ? c.mul(vec3(0.5, 0.7, 1.0)) : c;
   })();
-  m.opacityNode = t.a; m.alphaTest = 0.42;
+  m.opacityNode = t.g; m.alphaTest = 0.42;
   const sway = attribute('sway', 'float');
   m.positionNode = Fn(() => {
     const p = attribute('position', 'vec3');
     const w = sin(uTime.mul(1.3).add(p.x.mul(0.9)).add(p.z.mul(0.7))).add(sin(uTime.mul(2.3).add(p.x.mul(2.1))).mul(0.4));
     return p.add(vec3(w, 0, w.mul(0.5)).mul(sway).mul(0.05));
   })();
-  world.bind(m); m.maskShadowNode = t.a.greaterThan(0.42); return m; // leaf-shaped shadows
+  world.bind(m); m.maskShadowNode = t.g.greaterThan(0.42); return m; // leaf-shaped shadows
 }
