@@ -22,8 +22,12 @@ const Q = {
 };
 let level = args.get('q') || localStorage.getItem('glasshouse-q') || (mobile ? 'smooth' : 'high'); if (!Q[level]) level = 'high';
 const q = Q[level]; if (mobile && level === 'smooth') q.dpr = 1.5;
+const calm = matchMedia('(prefers-reduced-motion: reduce)'); // read live, so changing the system setting takes effect at once
+// Changing the quality rebuilds everything, so the page reloads; whoever is already inside comes back to the same spot.
+const KEEP = 'glasshouse-resume', kept = JSON.parse(sessionStorage.getItem(KEEP)); sessionStorage.removeItem(KEEP); let keep = () => null;
+if (kept) $('#start').textContent = '繼續';
 const ui = { stick(x, y, dx, dy, on) { const e = $('#stick'); e.classList.toggle('on', on); if (on) { e.style.left = x + 'px'; e.style.top = y + 'px'; e.firstElementChild.style.transform = `translate(${dx}px,${dy}px)`; } } };
-document.querySelectorAll('[data-q]').forEach((b) => { b.classList.toggle('sel', b.dataset.q === level); b.onclick = () => { if (b.dataset.q === level) return; localStorage.setItem('glasshouse-q', b.dataset.q); const u = new URL(location); u.searchParams.delete('q'); location.replace(u); }; });
+document.querySelectorAll('[data-q]').forEach((b) => { b.classList.toggle('sel', b.dataset.q === level); b.onclick = () => { if (b.dataset.q === level) return; localStorage.setItem('glasshouse-q', b.dataset.q); const k = keep(); if (k) sessionStorage.setItem(KEEP, JSON.stringify(k)); const u = new URL(location); u.searchParams.delete('q'); location.replace(u); }; });
 
 async function boot() {
   const renderer = new THREE.WebGPURenderer({ antialias: false, depth: false, forceWebGL: args.has('webgl'), powerPreference: 'high-performance' });
@@ -44,9 +48,9 @@ async function boot() {
   fitShadow(sun, A.scene, q.shadow, swing); fitShadow(moon, B.scene, 113, swing); bar(0.38); await breathe(); await sky.bakeAll((k) => bar(0.38 + k * 0.37));
 
   const post = new Post(renderer, buf, camera, sun, q), ctl = new Controls(renderer.domElement, ui), snd = new Sound();
-  const pos = new THREE.Vector3(-1.9, 1.5, 12.2); let inB = false, open = 0, opening = false, target = 0, phase = 0, flash = 0, bob = 0, eye = 1.5, vel = new THREE.Vector2(), scale = 1;
+  const pos = new THREE.Vector3(-1.9, 1.5, 12.2); let inB = false, open = 0, opening = false, target = 0, phase = 0, flash = 0, bob = 0, eye = 1.5, vel = new THREE.Vector2(), scale = 1, started = false, paused = false, redraw = 0; // frames still to draw while paused
   camera.rotation.order = 'YXZ'; ctl.face(-0.2, 0.1);
-  const resize = () => { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio, q.dpr) * scale); renderer.setSize(w, h); camera.aspect = w / h; camera.fov = w < h ? 68 : 52; camera.updateProjectionMatrix(); const d = renderer.getDrawingBufferSize(new THREE.Vector2()); buf.resize(d.x, d.y); };
+  const resize = () => { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio, q.dpr) * scale); renderer.setSize(w, h); camera.aspect = w / h; camera.fov = w < h ? 68 : 52; camera.updateProjectionMatrix(); const d = renderer.getDrawingBufferSize(new THREE.Vector2()); buf.resize(d.x, d.y); redraw = 1; };
   addEventListener('resize', resize); resize();
 
   const floorY = (x, z) => { const d = Math.max(Math.abs(x), Math.abs(z), (Math.abs(x) + Math.abs(z)) * 0.7071), s = (outer, inner) => 1 - THREE.MathUtils.smoothstep(d, inner, outer); if (inB) return Math.max(ground(x, z), 0.1 + 0.04 * s(1.4, 1.2)); return -0.2 + 0.26 * s(1.95, 1.7) + 0.08 * s(1.42, 1.26); };
@@ -66,11 +70,11 @@ async function boot() {
     uTime.value += dt; const i = ctl.read(dt), sp = i.run ? 4.4 : inB ? 2.5 : 2.15, a = 1 - Math.exp(-dt * 8); vel.x += (i.x * sp - vel.x) * a; vel.y += (i.z * sp - vel.y) * a;
     if (target && open < 0.55 && pos.z > 0 && Math.hypot(pos.x, pos.z) < 1.9) vel.y += dt * 9; // step back from the swinging leaf
     const pz = pos.z, px = pos.x, n = { x: pos.x + vel.x * dt, z: pos.z + vel.y * dt }; collide(n);
-    if (Math.sign(pz) !== Math.sign(n.z) && Math.abs(n.x) < HW + 0.05 && open > 0.5) { inB = !inB; flash = 0.55; snd.world(inB); }
+    if (Math.sign(pz) !== Math.sign(n.z) && Math.abs(n.x) < HW + 0.05 && open > 0.5) { inB = !inB; flash = calm.matches ? 0 : 0.55; snd.world(inB); }
     pos.x = n.x; pos.z = n.z || 1e-4; const moved = Math.hypot(pos.x - px, pos.z - pz); const fy = floorY(pos.x, pos.z); eye += (fy + 1.7 - eye) * (1 - Math.exp(-dt * 10)); bob += (Math.min(1, moved / dt / 2) - bob) * a;
     const L = i.run ? 0.95 : 0.72; const was = Math.floor(phase); phase += moved / L; if (Math.floor(phase) > was) { const wet = !inB && fy < -0.03, side = Math.floor(phase) % 2 ? 1 : -1; snd.step(wet ? 'water' : !inB || Math.hypot(pos.x, pos.z) < 1.6 ? 'stone' : 'grass', i.run); if (wet) { const c = Math.cos(ctl.yaw), s = Math.sin(ctl.yaw), d = moved || 1; water.ring(pos.x + c * 0.13 * side + ((pos.x - px) / d) * 0.6, pos.z - s * 0.13 * side + ((pos.z - pz) / d) * 0.6, i.run ? 0.6 : 0.42); } }
     if (Math.random() < dt * 0.22) water.ring((Math.random() - 0.5) * 16, Math.random() * 14 - 2, 0.14);
-    camera.position.set(pos.x, eye + Math.sin(phase * Math.PI * 2) * 0.018 * bob, pos.z); camera.rotation.set(ctl.pitch, ctl.yaw, Math.sin(phase * Math.PI) * 0.0022 * bob);
+    const sway = calm.matches ? 0 : bob; camera.position.set(pos.x, eye + Math.sin(phase * Math.PI * 2) * 0.018 * sway, pos.z); camera.rotation.set(ctl.pitch, ctl.yaw, Math.sin(phase * Math.PI) * 0.0022 * sway);
     if (open < target) { open = Math.min(target, open + dt / 3.4); if (open >= 1) opening = false; } const e = open < 0.5 ? 4 * open ** 3 : 1 - (-2 * open + 2) ** 3 / 2; uOpen.value = e; water.open.value = e; doorA.setOpen(e); doorB.setOpen(e); lampA.intensity = e * 4.5; lampB.intensity = e * 3; post.glow.value = Math.sin(e * Math.PI) * 0.9;
     const dofT = target && !inB ? (open < 1 ? 1 : THREE.MathUtils.clamp(1 - (doorT += dt) / 1.6, 0, 1)) : 0; post.bokeh.value += (dofT * 1.6 - post.bokeh.value) * Math.min(1, dt * 3); post.focus.value = Math.max(0.6, Math.hypot(pos.x, pos.z));
     flash = Math.max(0, flash - dt * 1.1); post.flash.value = flash * flash; sun.shadow.autoUpdate = false; if (open !== lastOpen && (++shadowTick % 3 === 0 || open >= 1 || lastOpen < 0)) { sun.shadow.needsUpdate = true; lastOpen = open; }
@@ -95,16 +99,34 @@ async function boot() {
   }
   // compile every path once so that nothing hitches when the door opens
   step(0.001); bar(0.8); await breathe(); draw(true); bar(0.88); await breathe(); post.bokeh.value = 1; draw(true); post.bokeh.value = 0; await breathe(); inB = true; draw(true); inB = false; sun.shadow.needsUpdate = true; draw(true); bar(1);
+  if (kept) { pos.x = kept.x; pos.z = kept.z; inB = kept.inB; open = kept.open; target = kept.target; doorT = kept.doorT; snd.on = kept.sound; ctl.face(kept.yaw, kept.pitch); eye = floorY(pos.x, pos.z) + 1.7; step(0.001); started = paused = true; redraw = 3; }
+  keep = () => started && { x: pos.x, z: pos.z, inB, open, target, doorT, sound: snd.on, yaw: ctl.yaw, pitch: ctl.pitch };
 
   const stat = { ms: 16, fps: 60, frames: 0 }; const auto = new AutoScale(renderer, q.min); let last = performance.now(), manual = false, shown = 0;
   renderer.setAnimationLoop(() => {
     const now = performance.now(), raw = now - last; last = now; if (manual) return;
+    if (paused) { if (redraw > 0) { redraw--; draw(); } return; } // the last picture stays up
     const to = auto.frame(raw); if (to && !args.has('fixed')) { scale = to; resize(); } stat.fps = auto.fps; if ((shown += raw) > 1000) { shown = 0; $('#fps').textContent = Math.round(stat.fps); }
     const dt = Math.min(0.05, raw / 1000); step(Math.max(dt, 0.0001)); auto.begin(); if (dayVisible) sky.update(dt); draw(); auto.end(); stat.frames++;
   });
   $('#load').classList.add('done'); $('#start').disabled = false;
-  const go = (e) => { if (e?.pointerType === 'mouse') ctl.touch = false; else if (e?.pointerType === 'touch') ctl.touch = true; $('#intro').classList.add('gone'); $('#hud').classList.add('on'); ctl.enabled = true; snd.start(); if (!ctl.touch) renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); document.body.classList.toggle('touch', ctl.touch); }; $('#start').onclick = go;
-  $('#mute').onclick = () => ($('#mute').textContent = snd.mute() ? '聲音：開' : '聲音：關');
-  if (args.has('debug')) window.__dbg = { THREE, sky, A, B, sun, pos, ctl, stat, renderer, camera, water, post, buf, auto, uTime, go, use, setScale(k) { scale = k; resize(); }, get inB() { return inB; }, get open() { return open; }, get scale() { return scale; }, step, draw, freeze(v) { manual = v; }, face: (y, p = 0) => ctl.face(y, p), put(x, z) { pos.x = x; pos.z = z; } };
+  // --- start, pause and sound
+  const canvas = renderer.domElement, locked = () => document.pointerLockElement === canvas, lock = () => canvas.requestPointerLock?.();
+  const go = (e) => {
+    if (e?.pointerType === 'mouse') ctl.touch = false; else if (e?.pointerType === 'touch') ctl.touch = true;
+    $('#intro').classList.add('gone'); $('#hud').classList.add('on'); $('#start').blur(); document.body.classList.toggle('touch', ctl.touch);
+    ctl.enabled = started = true; paused = false; snd.start(); snd.world(inB); if (target) snd.glow(0.8);
+    // browsers refuse the mouse for about a second after Esc has released it, so ask once more
+    if (!ctl.touch) lock()?.catch?.(() => setTimeout(() => { if (ctl.enabled && !locked()) lock()?.catch?.(() => {}); }, 1300));
+  };
+  const pause = () => {
+    if (!ctl.enabled) return; ctl.enabled = false; ctl.k = {}; paused = true; snd.pause(); if (locked()) document.exitPointerLock();
+    $('#start').textContent = '繼續'; $('#intro').classList.remove('gone'); $('#hud').classList.remove('on'); $('#start').focus();
+  };
+  const sound = () => document.querySelectorAll('.mute i').forEach((i) => (i.textContent = snd.on ? '開' : '關')), mute = () => { snd.mute(); sound(); }; sound();
+  $('#start').onclick = go; $('#menu').onclick = pause; document.querySelectorAll('.mute').forEach((b) => (b.onclick = mute));
+  document.addEventListener('pointerlockchange', () => { if (!locked()) pause(); else if (!ctl.enabled) document.exitPointerLock(); }); // Esc while the mouse is held only shows up here
+  addEventListener('keydown', (e) => { if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return; if (e.code === 'Escape') pause(); else if (e.code === 'KeyM') mute(); });
+  if (args.has('debug')) window.__dbg = { THREE, sky, A, B, sun, pos, ctl, stat, renderer, camera, water, post, buf, auto, uTime, go, use, setScale(k) { scale = k; resize(); }, get inB() { return inB; }, get open() { return open; }, get scale() { return scale; }, get paused() { return paused; }, snd, pause, step, draw, freeze(v) { manual = v; }, face: (y, p = 0) => ctl.face(y, p), put(x, z) { pos.x = x; pos.z = z; } };
 }
 boot().catch((e) => { console.error(e); $('#err').textContent = '無法啟動 3D 場景：' + e.message; $('#err').classList.add('on'); });

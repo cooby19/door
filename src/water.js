@@ -70,6 +70,7 @@ export class Water {
     // water only shows below the horizon, so only that part of the mirror image is drawn, plus room for ripples
     const { rt } = this, room = 0.12, [l, t, r, b] = part || [0, 0, 1, 1], px = (v, n, up) => THREE.MathUtils.clamp(up ? Math.ceil(v * n) : Math.floor(v * n), 0, n);
     const horizon = Math.abs(tilt) > 1.3 ? (tilt > 0 ? 9 : 0) : 0.5 + 0.5 * Math.tan(tilt) * camera.projectionMatrix.elements[5];
+    if (horizon > 1.01) return; // looking up, the horizon is below the picture: no water in sight
     const x0 = px(1 - r - room, rt.width), x1 = px(1 - l + room, rt.width, true), y0 = px(Math.max(horizon, t) - room, rt.height), y1 = px(b + room, rt.height, true);
     if (y0 >= y1 || x0 >= x1) return; this.top.value = (y0 + 1) / rt.height; rt.scissorTest = true; rt.scissor.set(x0, y0, x1 - x0, y1 - y0);
     this.mesh.visible = false; this.r.setRenderTarget(rt); this.r.render(this.world.scene, c); this.r.setRenderTarget(null); this.mesh.visible = true;
