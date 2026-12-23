@@ -5,9 +5,16 @@ import {
   smoothstep, step, texture3D, uniform, vec2, vec3, abs, max, min, normalize, dFdx, dFdy, cross, dot, sin,
   positionView, cameraViewMatrix, faceDirection, color as tslColor, texture, uv,
 } from 'three/tsl';
-import { makeNoiseVolume } from './noise.js';
+import { noiseData } from './noise.js';
 
-export const noiseTex = makeNoiseVolume(64);
+// The noise takes a few hundred ms to make, so a worker does it while the scene is being built. Wait for noiseReady before
+// drawing anything.
+const N = 64, noiseTex = new THREE.Data3DTexture(null, N, N, N);
+noiseTex.wrapS = noiseTex.wrapT = noiseTex.wrapR = THREE.RepeatWrapping; noiseTex.minFilter = noiseTex.magFilter = THREE.LinearFilter;
+export const noiseReady = new Promise((done, fail) => {
+  const w = new Worker(new URL('./noise.worker.js', import.meta.url), { type: 'module' });
+  w.onmessage = (e) => { done(e.data); w.terminate(); }; w.onerror = fail; w.postMessage(N);
+}).catch(() => noiseData(N)).then((data) => { noiseTex.image.data = data; noiseTex.needsUpdate = true; }); // no worker: make it here
 export const n3 = (p) => texture3D(noiseTex, p).level(0);
 export const uTime = uniform(0);
 

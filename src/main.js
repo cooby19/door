@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { fog, rangeFogFactor, uniform } from 'three/tsl';
-import { World, uTime, C } from './style.js';
+import { World, uTime, C, noiseReady } from './style.js';
 import { DaySky, SUN } from './sky.js';
 import { Water } from './water.js';
 import { Door, HW, SILL } from './door.js';
@@ -24,13 +24,22 @@ let level = args.get('q') || localStorage.getItem('glasshouse-q') || (mobile ? '
 const q = Q[level]; if (mobile && level === 'smooth') q.dpr = 1.5;
 const calm = matchMedia('(prefers-reduced-motion: reduce)'); // read live, so changing the system setting takes effect at once
 // Changing the quality rebuilds everything, so the page reloads; whoever is already inside comes back to the same spot.
-const KEEP = 'glasshouse-resume', kept = JSON.parse(sessionStorage.getItem(KEEP)); sessionStorage.removeItem(KEEP); let keep = () => null;
+const KEEP = 'glasshouse-resume', kept = JSON.parse(sessionStorage.getItem(KEEP)); sessionStorage.removeItem(KEEP); let keep = () => kept; const save = () => { const k = keep(); if (k) sessionStorage.setItem(KEEP, JSON.stringify(k)); };
 if (kept) $('#start').textContent = '繼續';
 const ui = { stick(x, y, dx, dy, on) { const e = $('#stick'); e.classList.toggle('on', on); if (on) { e.style.left = x + 'px'; e.style.top = y + 'px'; e.firstElementChild.style.transform = `translate(${dx}px,${dy}px)`; } } };
-document.querySelectorAll('[data-q]').forEach((b) => { b.classList.toggle('sel', b.dataset.q === level); b.onclick = () => { if (b.dataset.q === level) return; localStorage.setItem('glasshouse-q', b.dataset.q); const k = keep(); if (k) sessionStorage.setItem(KEEP, JSON.stringify(k)); const u = new URL(location); u.searchParams.delete('q'); location.replace(u); }; });
+document.querySelectorAll('[data-q]').forEach((b) => { b.classList.toggle('sel', b.dataset.q === level); b.onclick = () => { if (b.dataset.q === level) return; localStorage.setItem('glasshouse-q', b.dataset.q); save(); const u = new URL(location); u.searchParams.delete('q'); location.replace(u); }; });
+
+// The GPU can go away at any time: a driver crash or update, sleep, a phone reclaiming memory. Everything built on it is gone
+// then, so the menu comes up and offers to load again, back at the same spot.
+let lost = false, halt = () => {};
+const onLost = () => {
+  if (lost) return; lost = true; halt(); $('#load').classList.add('done'); $('#lost').textContent = '顯示卡的連線中斷，畫面已經停住。重新載入後會回到原本的位置；如果一直發生，可以改用較低的畫質。';
+  const b = $('#start'); b.textContent = '重新載入'; b.disabled = false; b.onclick = () => { save(); location.reload(); }; b.focus();
+};
 
 async function boot() {
   const renderer = new THREE.WebGPURenderer({ antialias: false, depth: false, forceWebGL: args.has('webgl'), powerPreference: 'high-performance' });
+  const report = renderer.onDeviceLost; renderer.onDeviceLost = (info) => { report.call(renderer, info); renderer.setAnimationLoop(null); onLost(); };
   await renderer.init(); const gpu = !!renderer.backend.isWebGPUBackend; $('#backend').textContent = gpu ? 'WebGPU' : 'WebGL 2';
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; $('#view').append(renderer.domElement);
   const camera = new THREE.PerspectiveCamera(52, 1, 0.04, 1400), A = new World(), B = new World(), uOpen = uniform(0);
@@ -45,7 +54,7 @@ async function boot() {
   const sky = new DaySky(renderer, A, q); const ruins = buildRuins(A, q); bar(0.2); await breathe();
   const water = new Water(renderer, A, buf, q); const doorA = new Door(A, { uOpen, view: buf.door }), doorB = new Door(B, { night: true, uOpen, view: buf.door }); bar(0.3); await breathe();
   const { light: moon } = buildMeadow(B, q), swing = [1, 0.75, 0.5, 0.25, 0].map((k) => () => { doorA.setOpen(k); doorB.setOpen(k); });
-  fitShadow(sun, A.scene, q.shadow, swing); fitShadow(moon, B.scene, 113, swing); bar(0.38); await breathe(); await sky.bakeAll((k) => bar(0.38 + k * 0.37));
+  fitShadow(sun, A.scene, q.shadow, swing); fitShadow(moon, B.scene, 113, swing); bar(0.38); await noiseReady; await breathe(); await sky.bakeAll((k) => bar(0.38 + k * 0.37));
 
   const post = new Post(renderer, buf, camera, sun, q), ctl = new Controls(renderer.domElement, ui), snd = new Sound();
   const pos = new THREE.Vector3(-1.9, 1.5, 12.2); let inB = false, open = 0, opening = false, target = 0, phase = 0, flash = 0, bob = 0, eye = 1.5, vel = new THREE.Vector2(), scale = 1, started = false, paused = false, redraw = 0; // frames still to draw while paused
@@ -102,6 +111,7 @@ async function boot() {
   if (kept) { pos.x = kept.x; pos.z = kept.z; inB = kept.inB; open = kept.open; target = kept.target; doorT = kept.doorT; snd.on = kept.sound; ctl.face(kept.yaw, kept.pitch); eye = floorY(pos.x, pos.z) + 1.7; step(0.001); started = paused = true; redraw = 3; }
   keep = () => started && { x: pos.x, z: pos.z, inB, open, target, doorT, sound: snd.on, yaw: ctl.yaw, pitch: ctl.pitch };
 
+  if (lost) return;
   const stat = { ms: 16, fps: 60, frames: 0 }; const auto = new AutoScale(renderer, q.min); let last = performance.now(), manual = false, shown = 0;
   renderer.setAnimationLoop(() => {
     const now = performance.now(), raw = now - last; last = now; if (manual) return;
@@ -123,10 +133,11 @@ async function boot() {
     if (!ctl.enabled) return; ctl.enabled = false; ctl.k = {}; paused = true; snd.pause(); if (locked()) document.exitPointerLock();
     $('#start').textContent = '繼續'; $('#intro').classList.remove('gone'); $('#hud').classList.remove('on'); $('#start').focus();
   };
+  halt = pause;
   const sound = () => document.querySelectorAll('.mute i').forEach((i) => (i.textContent = snd.on ? '開' : '關')), mute = () => { snd.mute(); sound(); }; sound();
   $('#start').onclick = go; $('#menu').onclick = pause; document.querySelectorAll('.mute').forEach((b) => (b.onclick = mute));
   document.addEventListener('pointerlockchange', () => { if (!locked()) pause(); else if (!ctl.enabled) document.exitPointerLock(); }); // Esc while the mouse is held only shows up here
   addEventListener('keydown', (e) => { if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return; if (e.code === 'Escape') pause(); else if (e.code === 'KeyM') mute(); });
   if (args.has('debug')) window.__dbg = { THREE, sky, A, B, sun, pos, ctl, stat, renderer, camera, water, post, buf, auto, uTime, go, use, setScale(k) { scale = k; resize(); }, get inB() { return inB; }, get open() { return open; }, get scale() { return scale; }, get paused() { return paused; }, snd, pause, step, draw, freeze(v) { manual = v; }, face: (y, p = 0) => ctl.face(y, p), put(x, z) { pos.x = x; pos.z = z; } };
 }
-boot().catch((e) => { console.error(e); $('#err').textContent = '無法啟動 3D 場景：' + e.message; $('#err').classList.add('on'); });
+boot().catch((e) => { console.error(e); if (lost) return; $('#err').textContent = '無法啟動 3D 場景：' + e.message; $('#err').classList.add('on'); });

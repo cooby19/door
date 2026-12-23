@@ -1,5 +1,5 @@
 // Tileable 3D noise volume, generated on the CPU once: R = perlin fbm, G = worley fbm, B = fine perlin, A = ridged
-import * as THREE from 'three/webgpu';
+// Runs in a worker as well (noise.worker.js), so nothing here may import three.
 
 export function rng(seed) {
   let a = seed >>> 0;
@@ -11,7 +11,7 @@ export function rng(seed) {
   };
 }
 
-export function makeNoiseVolume(N = 64) {
+export function noiseData(N) {
   const r = rng(7);
   const P = new Uint8Array(512);
   const perm = [...Array(256).keys()];
@@ -54,10 +54,5 @@ export function makeNoiseVolume(N = 64) {
     data[o++] = b(0.5 + 0.7 * (p3 + p2 * 0.3));
     data[o++] = b(1 - Math.abs(p2 + p3 * 0.5) * 2.2);
   }
-  const t = new THREE.Data3DTexture(data, N, N, N);
-  t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType;
-  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
-  t.minFilter = t.magFilter = THREE.LinearFilter;
-  t.needsUpdate = true;
-  return t;
+  return data;
 }
